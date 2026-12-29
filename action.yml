@@ -1,0 +1,208 @@
+name: "SoundPlumb FMOD Audit"
+description: "Check Unity and FMOD projects for broken sound links and duplicate bank audio without opening Unity."
+author: "Mellow Data"
+
+branding:
+  icon: "activity"
+  color: "orange"
+
+inputs:
+  repo:
+    description: "Path to the Unity + FMOD repository root."
+    required: true
+    default: "."
+  baseline:
+    description: "Optional baseline JSON file so the build fails only on new audio issues."
+    required: false
+    default: ""
+  format:
+    description: "Output format: github (default; inline PR annotations and summary table on private repos without GHAS), sarif, json, csv, or text."
+    required: false
+    default: "github"
+  output:
+    description: "Optional file path for report output. Defaults to soundplumb.sarif when format is sarif."
+    required: false
+    default: ""
+  html-report:
+    description: "Optional path to save a single-file offline HTML report."
+    required: false
+    default: ""
+  version:
+    description: "SoundPlumb CLI release tag, or latest."
+    required: false
+    default: "latest"
+  upload-sarif:
+    description: "Upload SARIF to GitHub Code Scanning. Enable only on public repos or orgs with GHAS to avoid 403 errors."
+    required: false
+    default: "false"
+
+runs:
+  using: "composite"
+  steps:
+    - name: Install SoundPlumb CLI (Unix)
+      if: runner.os != 'Windows'
+      shell: bash
+      env:
+        SOUNDPLUMB_VERSION: ${{ inputs.version }}
+      run: |
+        set -euo pipefail
+        OS="$(uname -s)"
+        ARCH="$(uname -m)"
+        case "$OS/$ARCH" in
+          Linux/x86_64|Linux/amd64) TARGET="x86_64-unknown-linux-musl" ;;
+          Darwin/arm64|Darwin/aarch64) TARGET="aarch64-apple-darwin" ;;
+          Darwin/x86_64) TARGET="x86_64-apple-darwin" ;;
+          *) echo "::error::Unsupported platform: $OS/$ARCH"; exit 1 ;;
+        esac
+        if [ "$SOUNDPLUMB_VERSION" = "latest" ]; then
+          BASE_URL="https://github.com/soundplumb/soundplumb/releases/latest/download"
+        else
+          BASE_URL="https://github.com/soundplumb/soundplumb/releases/download/${SOUNDPLUMB_VERSION}"
+        fi
+        INSTALL_DIR="$RUNNER_TEMP/soundplumb"
+        ARCHIVE="soundplumb-${TARGET}.tar.gz"
+        rm -rf "$INSTALL_DIR"
+        mkdir -p "$INSTALL_DIR"
+        curl -fsSL "${BASE_URL}/SHA256SUMS.txt" -o "$INSTALL_DIR/SHA256SUMS.txt"
+        curl -fsSL "${BASE_URL}/${ARCHIVE}" -o "$INSTALL_DIR/${ARCHIVE}"
+        EXPECTED="$(awk -v f="$ARCHIVE" '$2 == f || $2 == "*" f { print $1; exit }' "$INSTALL_DIR/SHA256SUMS.txt")"
+        if [ -z "$EXPECTED" ]; then
+          echo "::error::Checksum entry missing for ${ARCHIVE} in SHA256SUMS.txt"
+          exit 1
+        fi
+        if command -v sha256sum >/dev/null 2>&1; then
+          ACTUAL="$(sha256sum "$INSTALL_DIR/${ARCHIVE}" | awk '{ print $1 }')"
+        else
+          ACTUAL="$(shasum -a 256 "$INSTALL_DIR/${ARCHIVE}" | awk '{ print $1 }')"
+        fi
+        if [ "$(echo "$ACTUAL" | tr '[:upper:]' '[:lower:]')" != "$(echo "$EXPECTED" | tr '[:upper:]' '[:lower:]')" ]; then
+          echo "::error::SHA-256 mismatch for ${ARCHIVE}: expected ${EXPECTED}, got ${ACTUAL}"
+          exit 1
+        fi
+        tar -C "$INSTALL_DIR" -xzf "$INSTALL_DIR/${ARCHIVE}"
+        chmod +x "$INSTALL_DIR/soundplumb"
+        rm -f "$INSTALL_DIR/${ARCHIVE}" "$INSTALL_DIR/SHA256SUMS.txt"
+        echo "$INSTALL_DIR" >> "$GITHUB_PATH"
+        "$INSTALL_DIR/soundplumb" --version
+
+    - name: Install SoundPlumb CLI (Windows)
+      if: runner.os == 'Windows'
+      shell: pwsh
+      env:
+        SOUNDPLUMB_VERSION: ${{ inputs.version }}
+      run: |
+        $ErrorActionPreference = "Stop"
+        $target = "x86_64-pc-windows-msvc"
+        $archive = "soundplumb-$target.zip"
+        if ($env:SOUNDPLUMB_VERSION -eq "latest") {
+          $baseUrl = "https://github.com/soundplumb/soundplumb/releases/latest/download"
+        } else {
+          $baseUrl = "https://github.com/soundplumb/soundplumb/releases/download/$($env:SOUNDPLUMB_VERSION)"
+        }
+        $installDir = Join-Path $env:RUNNER_TEMP "soundplumb"
+        if (Test-Path -Path $installDir) {
+          Remove-Item -Path $installDir -Recurse -Force
+        }
+        New-Item -ItemType Directory -Force -Path $installDir | Out-Null
+        $sumsPath = Join-Path $installDir "SHA256SUMS.txt"
+        $archivePath = Join-Path $installDir $archive
+        Invoke-WebRequest -Uri "$baseUrl/SHA256SUMS.txt" -OutFile $sumsPath -UseBasicParsing
+        Invoke-WebRequest -Uri "$baseUrl/$archive" -OutFile $archivePath -UseBasicParsing
+        $expected = $null
+        foreach ($line in Get-Content -Path $sumsPath) {
+          $parts = $line.Trim() -split "\s+"
+          if ($parts.Length -ge 2 -and ($parts[1].TrimStart("*") -eq $archive)) {
+            $expected = $parts[0].ToLowerInvariant()
+            break
+          }
+        }
+        if (-not $expected) {
+          throw "Checksum entry missing for $archive in SHA256SUMS.txt"
+        }
+        $actual = (Get-FileHash -Path $archivePath -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($actual -ne $expected) {
+          throw "SHA-256 mismatch for ${archive}: expected $expected, got $actual"
+        }
+        Expand-Archive -Path $archivePath -DestinationPath $installDir -Force
+        Remove-Item -Path $archivePath, $sumsPath -Force
+        Add-Content -Path $env:GITHUB_PATH -Value $installDir
+        & (Join-Path $installDir "soundplumb.exe") --version
+
+    - name: Run offline SoundPlumb scan
+      id: scan
+      shell: bash
+      env:
+        SOUNDPLUMB_LICENSE_KEY: ${{ env.SOUNDPLUMB_LICENSE_KEY }}
+        INPUT_REPO: ${{ inputs.repo }}
+        INPUT_BASELINE: ${{ inputs.baseline }}
+        INPUT_FORMAT: ${{ inputs.format }}
+        INPUT_OUTPUT: ${{ inputs.output }}
+        INPUT_HTML_REPORT: ${{ inputs.html-report }}
+      run: |
+        set -euo pipefail
+        FORMAT="$INPUT_FORMAT"
+        OUT_PATH="$INPUT_OUTPUT"
+        ARGS=(
+          scan
+          --repo "$INPUT_REPO"
+          --ci
+          --format "$FORMAT"
+        )
+        if [ -n "$INPUT_BASELINE" ]; then
+          ARGS+=(--baseline "$INPUT_BASELINE")
+        fi
+        if [ -n "$INPUT_HTML_REPORT" ]; then
+          ARGS+=(--html-report "$INPUT_HTML_REPORT")
+        fi
+
+        SUMMARY_TMP=""
+        if [ "$FORMAT" = "github" ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+          SUMMARY_TMP="$(mktemp)"
+          ARGS+=(--summary-out "$SUMMARY_TMP")
+        fi
+
+        SCAN_RC=0
+        set +e
+        if [ "$FORMAT" = "github" ]; then
+          if [ -n "$OUT_PATH" ]; then
+            soundplumb "${ARGS[@]}" | tee "$OUT_PATH"
+            SCAN_RC="${PIPESTATUS[0]}"
+          else
+            soundplumb "${ARGS[@]}"
+            SCAN_RC=$?
+          fi
+        else
+          if [ "$FORMAT" = "sarif" ] && [ -z "$OUT_PATH" ]; then
+            OUT_PATH="soundplumb.sarif"
+          fi
+          if [ -n "$OUT_PATH" ]; then
+            soundplumb "${ARGS[@]}" > "$OUT_PATH"
+            SCAN_RC=$?
+          else
+            soundplumb "${ARGS[@]}"
+            SCAN_RC=$?
+          fi
+        fi
+        set -e
+
+        if [ -n "$SUMMARY_TMP" ]; then
+          if [ -s "$SUMMARY_TMP" ]; then
+            cat "$SUMMARY_TMP" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          rm -f "$SUMMARY_TMP"
+        fi
+
+        if [ "$FORMAT" = "sarif" ] && [ -n "$OUT_PATH" ] && [ -s "$OUT_PATH" ]; then
+          echo "sarif_ready=true" >> "$GITHUB_OUTPUT"
+          echo "sarif_file=$OUT_PATH" >> "$GITHUB_OUTPUT"
+        else
+          echo "sarif_ready=false" >> "$GITHUB_OUTPUT"
+        fi
+
+        exit "$SCAN_RC"
+
+    - name: Upload SARIF annotations
+      if: always() && steps.scan.outputs.sarif_ready == 'true' && inputs.upload-sarif == 'true'
+      uses: github/codeql-action/upload-sarif@v3
+      with:
+        sarif_file: ${{ steps.scan.outputs.sarif_file }}
