@@ -138,6 +138,7 @@ runs:
         INPUT_FORMAT: ${{ inputs.format }}
         INPUT_OUTPUT: ${{ inputs.output }}
         INPUT_HTML_REPORT: ${{ inputs.html-report }}
+        INPUT_UPLOAD_SARIF: ${{ inputs.upload-sarif }}
       run: |
         set -euo pipefail
         FORMAT="$INPUT_FORMAT"
@@ -196,6 +197,9 @@ runs:
           echo "sarif_ready=true" >> "$GITHUB_OUTPUT"
           echo "sarif_file=$OUT_PATH" >> "$GITHUB_OUTPUT"
         else
+          if [ "$INPUT_UPLOAD_SARIF" = "true" ] && [ "$FORMAT" != "sarif" ]; then
+            echo "::warning title=SoundPlumb SARIF upload skipped::upload-sarif is true but format is '${FORMAT}'. Set format: sarif to generate and upload a SARIF file."
+          fi
           echo "sarif_ready=false" >> "$GITHUB_OUTPUT"
         fi
 
