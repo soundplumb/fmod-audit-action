@@ -1,4 +1,4 @@
-name: "SoundPlumb FMOD Audit"
+name: "SoundPlumb Unity & FMOD Audit"
 description: "Check Unity and FMOD projects for broken sound links and duplicate bank audio without opening Unity."
 author: "Mellow Data"
 
