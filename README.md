@@ -1,8 +1,10 @@
 # SoundPlumb FMOD Audit Action (`soundplumb/fmod-audit-action@v1`)
 
-This action checks Unity and FMOD audio references from disk during automated builds. It reads your scenes, prefab variants, animation clips, timelines, and compiled banks in under `1.5s`, so you do not need to open Unity or pay for a build server license.
+This GitHub Action runs SoundPlumb against Unity and FMOD Studio project files during CI builds without opening Unity or consuming a Unity build seat. Verified cold scan times range from `0.5s` to `0.7s` on small projects (`0.59s` on `aarthificial-unity/foundations`, `0.68s` with HTML report on `fmod/unity-feature-demo`) to `4.75s` cold and `1.34s` warm on the 91k-file benchmark fixture.
 
-By default, `format` is set to `"github"` and `upload-sarif` is set to `"false"`. That lets private repositories receive inline pull request comments and a summary table in `$GITHUB_STEP_SUMMARY` without hitting a `403` error from GitHub Advanced Security.
+Headless CI mode (`--ci`) requires a **Studio + CI ($249/yr)** or **Agency ($499/yr)** token in `SOUNDPLUMB_LICENSE_KEY`. Running without a valid token exits with code `3`. To evaluate SoundPlumb without a license key, install the Free Trial CLI locally via Scoop, Homebrew, or `install.sh` from [https://soundplumb.mellowdata.net](https://soundplumb.mellowdata.net).
+
+By default, `format` is set to `"github"` and `upload-sarif` is set to `"false"`, so private repositories receive inline pull request annotations and a step summary table in `$GITHUB_STEP_SUMMARY` without hitting a `403` error from GitHub Advanced Security.
 
 ## Default Usage (Private-Repo Safe)
 
@@ -14,11 +16,11 @@ By default, `format` is set to `"github"` and `upload-sarif` is set to `"false"`
     SOUNDPLUMB_LICENSE_KEY: ${{ secrets.SOUNDPLUMB_LICENSE_KEY }}
 ```
 
-The step calls `soundplumb scan --repo <repo> --ci --format github --summary-out <tmp>`. Inline warnings appear right inside your build log, and the summary table is written to `$GITHUB_STEP_SUMMARY` even when a broken reference fails the job with exit code `1`.
+The step runs `soundplumb scan --repo <repo> --ci --format github --summary-out <tmp>`. Inline warnings appear in the job log and the summary table is appended to `$GITHUB_STEP_SUMMARY` even when a broken reference fails the build with exit code `1`.
 
 ## Opt-In SARIF (Public Repos or GHAS Orgs)
 
-Turn on `upload-sarif` only on public repositories or inside organizations that have GitHub Advanced Security Code Scanning enabled:
+Enable `upload-sarif` only on public repositories or inside organizations with GitHub Advanced Security Code Scanning enabled:
 
 ```yaml
 - uses: soundplumb/fmod-audit-action@v1
@@ -33,10 +35,9 @@ Turn on `upload-sarif` only on public repositories or inside organizations that 
 
 When `format: sarif` and `upload-sarif: "true"`, the action runs `github/codeql-action/upload-sarif@v3` against `soundplumb.sarif`.
 
-
 ## Keep Your CI Token Offline
 
-Never call `/v1/issue-cert` inside CI workflows. Create one shared offline CI token once at `https://soundplumb.mellowdata.net/license.html` and save it as `SOUNDPLUMB_LICENSE_KEY` in your repository secrets.
+Do not call `/v1/issue-cert` inside CI workflows. Create one shared offline CI token once at [https://soundplumb.mellowdata.net/license.html](https://soundplumb.mellowdata.net/license.html) and store it as `SOUNDPLUMB_LICENSE_KEY` in your repository secrets.
 
 ## Legal Notice
 
